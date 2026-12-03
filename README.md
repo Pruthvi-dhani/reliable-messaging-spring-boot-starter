@@ -37,9 +37,9 @@ your local repo first; see [Building](#building).)
 </dependency>
 ```
 
-You already have a `DataSource` (Postgres) and, for the outbox, Spring Kafka configured
-the usual way. The starter ships its own Flyway migrations for the `idempotency_keys` and
-`outbox_events` tables.
+Requires **Spring Boot 4.x** and Java 21+. You already have a `DataSource` (Postgres)
+and, for the outbox, Spring Kafka configured the usual way. The starter ships its own
+Flyway migrations for the `idempotency_keys` and `outbox_events` tables.
 
 **2. Make an endpoint idempotent.** The client sends an `Idempotency-Key` header; a
 retry with the same key replays the original response instead of running the method twice.
@@ -227,14 +227,16 @@ to a throwaway `SimpleMeterRegistry`, so the aspect and poller never null-check.
 
 2. **Hash the canonical JSON of the bound body, not the raw wire bytes.** The
    `@RequestBody` object is re-serialized canonically (properties alphabetized, map keys
-   sorted, ISO dates) and SHA-256'd. Raw-byte hashing makes the hash depend on accidents
-   that don't change meaning — field ordering, whitespace, unicode escaping — so a
-   legitimate app-level retry that re-serializes the same logical request would produce
-   different bytes and a **false 409**. Raw bytes are only safe for byte-identical SDK
-   retry loops; a drop-in starter can't assume that. What gets hashed is developer-
-   controlled via `hashOf` (SpEL); `hashBody = false` disables it where the key alone is
-   authoritative. "Same key, different body" is surfaced loudly as `409` on purpose —
-   without the hash a reused key silently replays the *wrong* cached response.
+   sorted, ISO dates) and SHA-256'd. A test pins that canonical form, so a library upgrade
+   (such as the Jackson 2 → 3 move) can't silently change stored hashes. Raw-byte hashing
+   makes the hash depend on accidents that don't change meaning — field ordering,
+   whitespace, unicode escaping — so a legitimate app-level retry that re-serializes the
+   same logical request would produce different bytes and a **false 409**. Raw bytes are
+   only safe for byte-identical SDK retry loops; a drop-in starter can't assume that. What
+   gets hashed is developer-controlled via `hashOf` (SpEL); `hashBody = false` disables it
+   where the key alone is authoritative. "Same key, different body" is surfaced loudly as
+   `409` on purpose — without the hash a reused key silently replays the *wrong* cached
+   response.
 
 3. **Client-supplied header keys, fail closed.** The client owns what "the same request"
    means and can retry a dropped request under the same key; the server doesn't guess a
@@ -319,5 +321,5 @@ Independent GitHub Actions pipelines:
 
 ## Tech
 
-Java 21 · Spring Boot 3.3 · PostgreSQL 16 · Apache Kafka (KRaft) · Flyway · Micrometer ·
+Java 21 · Spring Boot 4.1 · PostgreSQL 16 · Apache Kafka (KRaft) · Flyway · Micrometer ·
 Testcontainers · GitHub Actions

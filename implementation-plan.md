@@ -23,6 +23,7 @@ stage lands on green infrastructure.
 1. **No aggregator/parent POM.** Each module is standalone with
    `spring-boot-starter-parent` **3.3.5** as its parent (build-time only, invisible to
    consumers). Java 21 via `java.version`; builds run on a newer local JDK targeting 21.
+   *Now 4.1.0; see [Spring Boot 4.1 migration](#spring-boot-41-migration---done-as-built).*
 2. **Two independent module POMs:**
    - `idempotency-outbox-spring-boot-starter` — the whole library in one module;
      coordinates `io.github.pruthvidhani:idempotency-outbox-spring-boot-starter:0.1.0-SNAPSHOT`.
@@ -32,6 +33,7 @@ stage lands on green infrastructure.
      `src/main/resources/db/migration/` for Flyway.
      Decision: **`spring-boot-starter-web` is a first-class (non-optional) dependency**
      — initial target is web consumers only.
+     *(`spring-boot-starter-webmvc` since Boot 4.)*
    - `examples/example-order-service` — independent consumer app
      (`io.github.pruthvidhani.example:example-order-service`), depends on the starter by
      coordinates; bootable `@SpringBootApplication` skeleton + `application.yml` pointing
@@ -47,6 +49,7 @@ stage lands on green infrastructure.
    pattern (static init, shared per JVM, reaped by Ryuk; no explicit stop).
    Note: required overriding the parent-managed `testcontainers.version` to **1.20.4**
    (Spring Boot 3.3.5 manages 1.19.8, which predates `ConfluentKafkaContainer`).
+   *Override removed in the Boot 4.1 migration, which manages Testcontainers 2.0.5.*
 5. **`docker-compose.yml`** at repo root: Postgres 16 (host port **5433** — 5432 was
    occupied by an unidentified local service; example config updated to match) and
    single-node **KRaft** Kafka (no Zookeeper) on 9092 with dual listeners
@@ -249,7 +252,9 @@ with retry + dead-lettering, and provably no publish on the request path.
 - Coverage gate extended: `web/`, interim `*Configuration`, and `OutboxPollerScheduler`
   excluded (all exercised by the example module's ITs, not library-local tests).
 - Debugging notes: `@ServiceConnection` doesn't support `ConfluentKafkaContainer` on Boot
-  3.3.5 → used `@DynamicPropertySource` for Kafka; Mockito can't spy concrete classes on
+  3.3.5 → used `@DynamicPropertySource` for Kafka (*still needed on Boot 4, which does
+  support it: `outboxKafkaTemplate` reads only `spring.kafka.*` properties, not
+  `KafkaConnectionDetails`*); Mockito can't spy concrete classes on
   Java 25 (ByteBuddy lag) → the rollback test uses a real `TransactionTemplate` instead of
   `@SpyBean` (a more faithful atomicity proof anyway).
 
@@ -395,6 +400,66 @@ matters here. Stage 4 is now docs-only.
 - [x] README complete with diagram, semantics, decision log, configuration + metrics
       references, and quick-start.
 - [x] ~~Benchmark table~~ — descoped (see above).
+
+---
+
+## Spring Boot 4.1 migration — ✅ DONE (as built)
+
+**Goal:** move both projects from Spring Boot 3.3.5 to 4.1.0 (Dependabot PR #5) without
+changing behaviour that is already persisted or on the wire. Delivered as small commits
+that each build on their own.
+
+**Compatibility note:** the starter now requires Spring Boot 4.x; Boot 3 apps can no
+longer consume it.
+
+### What was built
+1. **Starter build on Boot 4.** Parent 4.1.0, adapted to Boot 4's per-technology modules:
+   `spring-boot-starter-aop` → `spring-boot-starter-aspectj`; bare `spring-kafka` →
+   `spring-boot-starter-kafka` (Kafka auto-config and `KafkaProperties` moved to
+   `org.springframework.boot.kafka.autoconfigure`; `buildProducerProperties()` lost its
+   `SslBundles` argument); `flyway-core` → `spring-boot-starter-flyway` (Boot 4 only runs
+   Flyway on startup when `spring-boot-flyway` is present, so without it consumer apps
+   would silently skip the shipped migrations); `spring-boot-starter-web` →
+   `spring-boot-starter-webmvc`; JDBC auto-config moved to
+   `org.springframework.boot.jdbc.autoconfigure`.
+2. **Jackson 2 → 3 with no format change.** `RequestHasher`, `OutboxPublisher`,
+   `IdempotencyAspect` and `JdbcOutboxStore` moved to `tools.jackson`
+   (`JacksonException`; java.time built in, no JSR-310 module). Jackson 3's new defaults
+   would have changed two persisted/wire formats: records hashed in declaration order
+   instead of alphabetically (a retry spanning the upgrade would get a false `409`), and
+   java.time values in outbox payloads as ISO strings instead of numeric
+   timestamps/arrays (breaking consumers). Decision: mappers start from
+   `JsonMapper.builderWithJackson2Defaults()`, and the canonical hasher also disables
+   `SORT_CREATOR_PROPERTIES_FIRST`. Accepted difference: a class with an explicit
+   `@JsonCreator` plus extra non-creator properties now hashes fully alphabetically
+   (Jackson 2 put creator properties first); no Jackson 3 setting reproduces that mix, and
+   records and plain POJOs are unaffected.
+3. **Testcontainers 2.0.5** (Boot-managed): override removed, `testcontainers-*`
+   artifacts, non-generic `org.testcontainers.postgresql.PostgreSQLContainer`.
+4. **Example app on Boot 4.** Parent 4.1.0, `spring-boot-starter-webmvc-test` (home of
+   `@AutoConfigureMockMvc` now), Testcontainers 2, ITs on Jackson 3. No main-code changes.
+   Kafka stays wired through `@DynamicPropertySource` (see the Stage 2 note).
+
+### Testing done (as built)
+- **Jackson output diffed** between the Jackson 2 (Boot 3.3.5) and Jackson 3 builds for
+  records, explicit-creator and plain POJOs, nested maps, arrays, `null`, and
+  java.time/`BigDecimal`/`UUID`/enum values: request hashes, outbox payloads and cached
+  responses identical, except the accepted explicit-creator case above.
+- **Pinning tests** (new): `RequestHasherTest.canonicalFormIsStableAcrossReleases` and
+  `OutboxPublisherTest.payloadWireFormatIsStableAcrossReleases`, with expected values
+  taken from the Jackson 2 build. Both fail if the compatibility settings are removed.
+- Starter: 50 unit + 36 IT green, coverage gate met. Example: 1 unit + 7 IT green, with
+  Flyway applying the starter's V1/V2 and the app's V1000 on Boot 4.
+
+### Exit criteria
+- [x] Both projects build and verify on Spring Boot 4.1.0.
+- [x] Stored request hashes and the outbox payload format unchanged, and pinned by tests.
+- [x] Consumer apps still get the shipped Flyway migrations applied.
+
+### Follow-up (not done)
+- `outboxKafkaTemplate` ignores `KafkaConnectionDetails` and SSL bundles. Honouring them
+  would let consumers use `@ServiceConnection` and Boot's SSL support; it changes starter
+  behaviour, so it belongs in its own change.
 
 ---
 
