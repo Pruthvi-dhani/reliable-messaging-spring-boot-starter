@@ -6,8 +6,6 @@ import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.pruthvidhani.idempotencyoutbox.outbox.OutboxPublisher;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -15,7 +13,7 @@ import java.util.UUID;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
@@ -27,10 +25,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.ConfluentKafkaContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** End-to-end: transactional order + outbox, poller → Kafka, idempotent consumer. */
 @SpringBootTest
@@ -39,10 +39,10 @@ import org.testcontainers.kafka.ConfluentKafkaContainer;
 class OrderOutboxIT {
 
   @Container @ServiceConnection
-  static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+  static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
-  // @ServiceConnection does not recognize ConfluentKafkaContainer on Spring Boot 3.3, so wire
-  // the bootstrap servers explicitly.
+  // Wired as a property, not @ServiceConnection: the starter builds outboxKafkaTemplate from
+  // spring.kafka.* properties, which @ServiceConnection's KafkaConnectionDetails does not set.
   @Container
   static ConfluentKafkaContainer kafka =
       new ConfluentKafkaContainer("confluentinc/cp-kafka:7.7.1");
@@ -78,7 +78,7 @@ class OrderOutboxIT {
   void placingAnOrderPersistsItPublishesToKafkaAndConsumesExactlyOnce() throws Exception {
     MvcResult result = placeOrder("checkout-" + UUID.randomUUID());
     JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-    String orderId = body.get("orderId").asText();
+    String orderId = body.get("orderId").asString();
 
     // The order row exists, and its outbox event was recorded
     String eventId =
