@@ -73,6 +73,8 @@ Package root: `io.github.pruthvidhani.idempotencyoutbox`. Each feature defines a
 
 Delivery is at-least-once. The consumer-side `@Idempotent` provides the exactly-once effect.
 
+**Background workers:** `OutboxPollerScheduler` and `IdempotencySweeper` are `SmartLifecycle` beans, each with its own single-thread `ScheduledExecutorService`. They do not use `@Scheduled`, so consumer apps don't need `@EnableScheduling`. Each loop catches every `Throwable` from a pass, logs it, and keeps running. The sweeper (`idempotency.sweeper.enabled` / `interval`) only frees storage. The store already treats an expired key as absent, so an expired key behaves like a fresh request whether or not the sweeper has run.
+
 **Schema:** The starter ships Flyway migrations `V1__idempotency_keys.sql` and `V2__outbox_events.sql` in `db/migration`. Consumer apps version their own migrations from `V1000` (see the example) to avoid collisions. Treat shipped migrations as immutable and add new versions instead.
 
 ## Testing conventions
