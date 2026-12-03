@@ -1,6 +1,6 @@
 package io.github.pruthvidhani.idempotencyoutbox.testsupport;
 
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Base class for integration tests that need a real Postgres.
@@ -14,8 +14,8 @@ public abstract class AbstractPostgresIT {
 
   // Never closed by design: singleton container, reaped by Ryuk at JVM exit.
   @SuppressWarnings("resource")
-  protected static final PostgreSQLContainer<?> POSTGRES =
-      new PostgreSQLContainer<>("postgres:16-alpine")
+  protected static final PostgreSQLContainer POSTGRES =
+      new PostgreSQLContainer("postgres:16-alpine")
           .withDatabaseName("testdb")
           .withUsername("test")
           .withPassword("test");

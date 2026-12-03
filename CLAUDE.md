@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Spring Boot 3.3 / Java 21 starter that provides two features: request idempotency (`@Idempotent`, backed by a Postgres dedupe table) and the transactional outbox (events written in the business transaction, then published to Kafka by a background poller). `plan.md` holds the architecture and design decisions. `implementation-plan.md` is the staged, as-built record. Stages 0–4 are done. Stage 5 (AWS/Terraform under a future `deploy/` tree) is planned but not built. When you finish a stage or milestone, update both docs in the same as-built style.
+A Spring Boot 4.1 / Java 21 starter that provides two features: request idempotency (`@Idempotent`, backed by a Postgres dedupe table) and the transactional outbox (events written in the business transaction, then published to Kafka by a background poller). `plan.md` holds the architecture and design decisions. `implementation-plan.md` is the staged, as-built record. Stages 0–4 are done. Stage 5 (AWS/Terraform under a future `deploy/` tree) is planned but not built. When you finish a stage or milestone, update both docs in the same as-built style.
 
 ## Repository layout: two independent Maven projects
 
-There is **no shared parent POM** and no multi-module reactor. Each project has its own `./mvnw` and uses `spring-boot-starter-parent` 3.3.5 directly:
+There is **no shared parent POM** and no multi-module reactor. Each project has its own `./mvnw` and uses `spring-boot-starter-parent` 4.1.0 directly:
 
 - `idempotency-outbox-spring-boot-starter/`: the library.
 - `examples/example-order-service/`: a demo app that consumes the starter as a plain `0.1.0-SNAPSHOT` dependency **resolved from the local Maven repo**. After changing the starter, run `./mvnw install` in the starter before building the example, or the example builds against a stale jar.
@@ -50,7 +50,8 @@ Package root: `io.github.pruthvidhani.idempotencyoutbox`. Each feature defines a
 - `IdempotencyAutoConfiguration` and `OutboxAutoConfiguration` are gated on `idempotency.enabled` / `outbox.enabled` (both default to true). Every bean is `@ConditionalOnMissingBean`, so consumers can override any piece. Keep that convention for new beans.
 - Both configurations declare a `Clock` bean under the same name, `idempotencyOutboxClock`, so only one gets registered. Inject `Clock` wherever time matters (TTL, backoff, expiry, lag). Tests use `testsupport/MutableClock` and never sleep on wall-clock time.
 - Metrics beans fall back to a throwaway `SimpleMeterRegistry` when the app has no `MeterRegistry`, so the aspect and poller never null-check.
-- The outbox uses its own `KafkaTemplate<String,String>` named `outboxKafkaTemplate`, built from `spring.kafka.*` properties. This keeps it from colliding with Boot's `<Object,Object>` template.
+- The outbox uses its own `KafkaTemplate<String,String>` named `outboxKafkaTemplate`, built from `spring.kafka.*` properties. This keeps it from colliding with Boot's `<Object,Object>` template. It does not read `KafkaConnectionDetails`, so `@ServiceConnection` on a Kafka container does not reach it (nor do SSL bundles). That is why the example ITs set `spring.kafka.bootstrap-servers` with `@DynamicPropertySource`.
+- Boot 4 split auto-configuration into per-technology modules. The `after` ordering references `org.springframework.boot.jdbc.autoconfigure` and `org.springframework.boot.kafka.autoconfigure`, and the starter depends on `spring-boot-starter-kafka` and `spring-boot-starter-flyway`. Without the Flyway starter, consumer apps would not run the shipped migrations.
 
 **Idempotency path:** `IdempotencyAspect` (`@Around("@annotation(idempotent)")`) works in this order:
 1. Resolve the key via SpEL (`IdempotencyKeyResolver`). A missing key fails closed with a 400 (`IdempotencyKeyMissingException`).
@@ -73,6 +74,8 @@ Package root: `io.github.pruthvidhani.idempotencyoutbox`. Each feature defines a
 
 Delivery is at-least-once. The consumer-side `@Idempotent` provides the exactly-once effect.
 
+**Background workers:** `OutboxPollerScheduler` and `IdempotencySweeper` are `SmartLifecycle` beans, each with its own single-thread `ScheduledExecutorService`. They do not use `@Scheduled`, so consumer apps don't need `@EnableScheduling`. Each loop catches every `Throwable` from a pass, logs it, and keeps running. The sweeper (`idempotency.sweeper.enabled` / `interval`) only frees storage. The store already treats an expired key as absent, so an expired key behaves like a fresh request whether or not the sweeper has run.
+
 **Schema:** The starter ships Flyway migrations `V1__idempotency_keys.sql` and `V2__outbox_events.sql` in `db/migration`. Consumer apps version their own migrations from `V1000` (see the example) to avoid collisions. Treat shipped migrations as immutable and add new versions instead.
 
 ## Testing conventions
@@ -81,6 +84,7 @@ Delivery is at-least-once. The consumer-side `@Idempotent` provides the exactly-
 - ITs extend `testsupport/AbstractPostgresIT`, `AbstractKafkaIT`, or `AbstractPostgresKafkaIT`. These are singleton containers started in static initializers and reaped by Ryuk, with no `stop()` call by design.
 - Auto-config wiring is tested with `ApplicationContextRunner` against H2 (`AutoConfigurationSliceTest`). No SQL runs in those tests.
 - The JaCoCo gate (80% line coverage, BUNDLE) excludes `**/web/**`, `**/*Configuration.class`, and `OutboxPollerScheduler`. The example module's ITs cover those end to end.
+- The starter uses Jackson 3 (`tools.jackson`), but its mappers start from `JsonMapper.builderWithJackson2Defaults()`, and `RequestHasher` also disables `SORT_CREATOR_PROPERTIES_FIRST`. `RequestHasherTest.canonicalFormIsStableAcrossReleases` and `OutboxPublisherTest.payloadWireFormatIsStableAcrossReleases` pin the stored request hash and the Kafka payload format to the Jackson 2 output. If either fails, treat it as a compatibility break (false 409s on retries, or broken consumers), not as an expected value to update.
 - `OutboxChaosIT` covers the failure-mode guarantees listed in the README's "Delivery semantics" table. Keep that table and the tests consistent.
 
 ## Style

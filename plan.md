@@ -46,12 +46,13 @@ dependency, sets a handful of properties, and gets both.
 ---
 
 ## 2. Tech Stack
-- **Java 21**, Spring Boot 3.x
+- **Java 21**, Spring Boot 4.x (built on 3.3, migrated to 4.1; see
+  [implementation-plan.md](implementation-plan.md))
 - **PostgreSQL** (dedupe table + outbox table)
 - **Apache Kafka** (event broker)
 - **Flyway** for schema migrations shipped with the starter
 - **Micrometer** for metrics
-- **Testcontainers** (Postgres + Kafka) + JUnit 5 for tests
+- **Testcontainers** (Postgres + Kafka) + JUnit Jupiter for tests
 - **GitHub Actions** for CI (build, test, publish coverage)
 - Build: **Maven** (two independent modules — library + example — no shared parent;
   each uses `spring-boot-starter-parent` and has its own build/CI)
